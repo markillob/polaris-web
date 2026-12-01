@@ -22,11 +22,12 @@
     .sort-button { border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: bold; }
   </style>
   <link rel="stylesheet" href="/polaris-web/theme.css">
+  <link rel="stylesheet" href="/polaris-web/dashboard.css">
   <script defer src="/polaris-web/theme.js"></script>
 </head>
-<body>
+<body class="dashboard-page">
 <main>
-  <header class="topbar"><a class="brand" href="/polaris-web/index.html">Polaris</a><h1>outliers</h1><a class="home-button" href="/polaris-web/index.html">back</a><a class="home-button" href="/polaris-web/index.html">home</a></header>
+  <header class="topbar"><a class="brand" href="/polaris-web/index.html">Polaris</a><div class="page-heading"><h1>outliers</h1></div><nav class="nav-actions" aria-label="Page actions"><a class="home-button" href="/polaris-web/index.html">back</a><a class="home-button" href="/polaris-web/index.html">home</a></nav></header>
   <p>Up interfaces with recorded errors or speeds of 100 Mbps or below. Latest sample per interface; error counters are cumulative, not recent rates. Low speed may be expected for some devices.</p>
   <div class="controls"><input id="search" class="search-input" type="search" placeholder="Search site" aria-label="Search site"><select id="kind" aria-label="Outlier type"><option value="all">all outliers</option><option value="errors">recorded errors</option><option value="slow">100 Mbps or below</option></select><button id="refresh" type="button">refresh</button></div>
   <p id="message" role="status"></p>

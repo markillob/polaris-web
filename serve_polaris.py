@@ -1217,6 +1217,17 @@ def normalize_feed_endpoint(row, state, event_time=""):
     }
 
 
+def endpoint_recorded_state(row):
+    value = str(row.get("active") or "").strip().lower()
+    if not value:
+        value = str(row.get("status") or "").strip().lower()
+    if value in {"yes", "true", "1", "active", "live", "reachable", "up", "online"}:
+        return "available"
+    if value in {"no", "false", "0", "inactive", "unreachable", "down", "offline"}:
+        return "disappeared"
+    return "unknown"
+
+
 def build_endpoint_feed(rows):
     snapshots = snapshot_values(rows)
     current_snapshot = snapshots[-1] if snapshots else ""
@@ -1260,8 +1271,11 @@ def build_endpoint_feed(rows):
         first_seen = str(row.get("first_seen") or "").strip()
         last_seen = str(row.get("last_seen") or "").strip()
 
-        if last_seen == current_snapshot:
+        state = endpoint_recorded_state(row)
+        if state == "available":
             live_by_site.setdefault(site, []).append(normalize_feed_endpoint(row, "available", last_seen))
+            if last_seen:
+                ensure_site(ensure_week(week_bucket(last_seen)), site)
 
         if first_seen:
             week = ensure_week(week_bucket(first_seen))
@@ -1270,7 +1284,7 @@ def build_endpoint_feed(rows):
             site_entry["summary"]["appeared"] += 1
             week["summary"]["appeared"] += 1
 
-        if last_seen and last_seen != current_snapshot:
+        if last_seen and state == "disappeared":
             week = ensure_week(week_bucket(last_seen))
             site_entry = ensure_site(week, site)
             site_entry["disappeared"].append(normalize_feed_endpoint(row, "disappeared", last_seen))
@@ -1577,17 +1591,23 @@ def site_kpis():
         "kpi_paloalto_ha": "queried_at, site, fqdn, ip_address, ha_enable, ha_status, model, os_version, serial, arp_ip_cnt",
         "kpi_rogue_port": "queried_at, site, device_fqdn, device_port, entry_vlan, mac_count, description",
         "kpi_port_capacity": "queried_at, site, device_fqdn, device_type, device_model, port_in_use, port_available, total_ports, used_pct",
+        "kpi_link_transitions": "queried_at, site, device, interface, transitions, speed, status",
     }
     try:
         with sqlite3.connect(IFSTATE_STATUS_DB_PATH.resolve().as_uri() + "?mode=ro", uri=True) as conn:
             conn.row_factory = sqlite3.Row
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             missing = [table for table in definitions if table not in tables]
+            if "ifstate_counters" not in tables:
+                missing.append("ifstate_counters")
             timestamps = set()
             for table in definitions:
                 if table in tables:
                     timestamps.update(row[0] for row in conn.execute(
                         f"SELECT DISTINCT queried_at FROM {table} WHERE site = ? AND queried_at IS NOT NULL AND queried_at != ''", (site,)))
+            if not timestamps and "ifstate_counters" in tables:
+                timestamps.update(row[0] for row in conn.execute(
+                    "SELECT DISTINCT timestamp FROM ifstate_counters WHERE site = ? AND timestamp IS NOT NULL AND timestamp != ''", (site,)))
             snapshots = sorted(timestamps, reverse=True)
             selected = request.args.get("queried_at", "").strip() or (snapshots[0] if snapshots else "")
             if selected and selected not in timestamps:
@@ -1597,15 +1617,38 @@ def site_kpis():
                 results[table] = [dict(row) for row in conn.execute(
                     f"SELECT {columns} FROM {table} WHERE site = ? AND queried_at = ?", (site, selected)
                 )] if table in tables and selected else []
+            interface_speeds = []
+            interface_errors = []
+            error_fields = ("errors_rx", "errors_tx", "crc_fcs_rx", "crc_fcs_tx",
+                            "giants_rx", "giants_tx", "dropped_rx", "dropped_tx")
+            if "ifstate_counters" in tables and selected:
+                counter_columns = [row["name"] for row in conn.execute("PRAGMA table_info(ifstate_counters)")]
+                counter_rows = conn.execute(
+                    "SELECT * FROM ifstate_counters WHERE site = ? AND timestamp <= ?",
+                    (site, selected)).fetchall()
+                for row in latest_ifstate_rows(counter_rows, counter_columns):
+                    interface_speeds.append({key: row[key] if key in counter_columns else None
+                        for key in ("timestamp", "site", "device", "interface", "speed", "description", "status")})
+                    counters = {key: row[key] if key in counter_columns else None for key in error_fields}
+                    if any(numeric_delta_value(value) > 0 for value in counters.values()):
+                        interface_errors.append({**interface_speeds[-1], **counters})
+            interface_errors.sort(key=lambda row: (-numeric_delta_value(row["errors_rx"]),
+                                                  str(row["device"]), str(row["interface"])))
     except sqlite3.Error as error:
         abort(500, f"Unable to read KPI data: {error}")
     return jsonify({"site": site, "source": "/polaris/data/IFSTATE_status.db",
                     "snapshots": snapshots, "queried_at": selected, "missing_tables": missing,
                     "vlans": results["kpi_vlan_utilization"],
-                    "interfaces": results["kpi_100mbps_interfaces"],
+                    "interfaces": [row for row in interface_speeds
+                        if str(row.get("status") or "").strip().lower() == "up"
+                        and interface_speed_mbps(row.get("speed")) == 100],
+                    "saved_100mbps_interfaces": results["kpi_100mbps_interfaces"],
                     "paloalto_ha": results["kpi_paloalto_ha"],
                     "rogue_ports": results["kpi_rogue_port"],
-                    "port_capacity": results["kpi_port_capacity"]})
+                    "port_capacity": results["kpi_port_capacity"],
+                    "link_transitions": results["kpi_link_transitions"],
+                    "interface_speeds": interface_speeds,
+                    "interface_errors": interface_errors})
 
 
 @app.route("/api/site_comments", methods=["GET", "POST"])

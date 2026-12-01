@@ -316,21 +316,20 @@
     }
   </style>
   <link rel="stylesheet" href="/polaris-web/theme.css">
+  <link rel="stylesheet" href="/polaris-web/dashboard.css">
   <script defer src="/polaris-web/theme.js"></script>
   <script defer src="/polaris-web/endpoint-table-controls.js"></script>
 </head>
-<body>
+<body class="dashboard-page feed-page">
   <main>
     <header class="topbar">
       <a class="brand" href="/polaris-web/index.html">Polaris</a>
+      <div class="page-heading"><h1 id="page-title">endpoint feed</h1><p class="page-description">Endpoint activity by week and site</p></div>
+      <nav class="nav-actions" aria-label="Page actions">
       <a class="home-button" id="feed-back" href="/polaris-web/index.html">back</a>
       <a class="home-button" href="/polaris-web/index.html">home</a>
+      </nav>
     </header>
-
-    <section class="hero" aria-labelledby="page-title">
-      <p class="eyebrow">Endpoint Database</p>
-      <h1 id="page-title">feed</h1>
-    </section>
 
     <section class="summary-grid" id="feed-summary"></section>
     <section class="controls" aria-label="Endpoint feed controls">
@@ -346,6 +345,7 @@
       <label><input data-endpoint-table-wide type="checkbox">full width</label>
     </div>
     <section class="info-actions" id="feed-snapshot-info" aria-label="Snapshot information"></section>
+    <details class="feed-data-note"><summary>about feed states</summary><p>Available/disappeared reflects the recorded active state, not a live reachability check. Disappeared entries are grouped by last-seen week; the exact disappearance time is not recorded. Unknown states are not classified as disappeared.</p></details>
   </main>
 
   <script>

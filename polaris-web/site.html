@@ -1012,15 +1012,16 @@
     }
   </style>
   <link rel="stylesheet" href="/polaris-web/theme.css">
+  <link rel="stylesheet" href="/polaris-web/dashboard.css">
   <script defer src="/polaris-web/theme.js"></script>
   <script defer src="/polaris-web/endpoint-table-controls.js"></script>
 </head>
-<body>
+<body class="dashboard-page">
   <main>
     <header class="topbar">
       <a class="brand" href="/polaris-web/index.html">Polaris</a>
       <div class="site-heading" aria-labelledby="page-title">
-        <h1 id="page-title">Loading site...</h1>
+        <h1 id="page-title"><span class="site-title-label">site</span> <span class="site-title-name" id="site-title-name">Loading...</span></h1>
         <p class="site-address" id="site-address" hidden></p>
       </div>
       <nav class="nav-actions" aria-label="Page actions">
@@ -3229,7 +3230,7 @@
 
     async function loadSite() {
       if (!siteId) {
-        pageTitleEl.textContent = "SITE not selected";
+        document.getElementById("site-title-name").textContent = "not selected";
         updateDeviceStatusButton();
         updateEndpointsButton();
         updateWirelessButton();
@@ -3241,7 +3242,7 @@
         return;
       }
 
-      pageTitleEl.textContent = `SITE ${siteId}`;
+      document.getElementById("site-title-name").textContent = siteId;
       updateDeviceStatusButton();
       updateEndpointsButton();
       updateWirelessButton();
@@ -3352,7 +3353,7 @@
         return `${sum}${values.length < vlans.length ? " (partial)" : ""}`;
       };
       const interfaces = [...data.interfaces].sort((a, b) => siteSorter.compare(a.device || "", b.device || "") || siteSorter.compare(a.interface || "", b.interface || ""))
-        .map(row => ({ ...row, description: row.description ?? "", vlan: row.vlan ?? "", speed: "100 Mbps" }));
+        .map(row => ({ ...row, description: row.description ?? "", vlan: row.vlan ?? "", speed: row.speed || "100 Mbps" }));
       return `
         ${data.missing_tables.length ? `<div class="empty">Not yet collected: ${escapeHtml(data.missing_tables.join(", "))}. Run the KPI collector to create these tables.</div>` : ""}
         <details class="interface-device" open>
@@ -3375,7 +3376,7 @@
             ${renderKpiChart("100 Mbps interfaces per device", kpiCategoryCounts(interfaces, "device"))}
             ${interfaces.length ? renderTable(interfaces, [
               { key: "device", label: "Device" }, { key: "interface", label: "Interface" },
-              { key: "speed", label: "Speed" }, { key: "vlan", label: "VLAN" },
+              { key: "speed", label: "Speed" }, { key: "timestamp", label: "Sample time" },
               { key: "description", label: "Description" }
             ], { sortable: true, sortPrefix: "kpi", sortIndicator: () => "\u2195" }) : '<div class="empty">No 100 Mbps interface rows recorded for this snapshot.</div>'}
           </div>
@@ -3383,6 +3384,20 @@
         ${renderExtraKpi("PAN-OS HA status", data.paloalto_ha || [],
           ["fqdn", "ip_address", "ha_enable", "ha_status", "model", "os_version", "serial", "arp_ip_cnt"],
           kpiCategoryCounts(data.paloalto_ha || [], "ha_status"))}
+        <p>Interface speeds: ifstate_counters, latest sample per interface at or before the selected snapshot. Unknown speeds are not treated as zero.</p>
+        ${renderExtraKpi("Interface speeds", data.interface_speeds || [],
+          ["device", "interface", "speed", "status", "description", "timestamp"],
+          kpiCategoryCounts(data.interface_speeds || [], "speed"))}
+        ${renderExtraKpi("Link transitions", data.link_transitions || [],
+          ["device", "interface", "transitions", "speed", "status"],
+          (data.link_transitions || []).map(row => ({label: `${row.device} / ${row.interface}`, value: row.transitions})))}
+        <p>Interface errors: latest cumulative counters at or before the snapshot, including down interfaces. Only rows with a nonzero error, CRC/FCS, giant, or drop counter are listed.</p>
+        ${renderExtraKpi("Interfaces with errors / CRCs / giants / drops", data.interface_errors || [],
+          ["device", "interface", "status", "errors_rx", "errors_tx", "crc_fcs_rx", "crc_fcs_tx", "giants_rx", "giants_tx", "dropped_rx", "dropped_tx", "speed", "description", "timestamp"],
+          [["Errors", "errors"], ["CRC/FCS", "crc_fcs"], ["Giants", "giants"], ["Drops", "dropped"]].map(([label, prefix]) => ({
+            label: `${label}: affected interfaces`,
+            value: (data.interface_errors || []).filter(row => Number(row[`${prefix}_rx`]) > 0 || Number(row[`${prefix}_tx`]) > 0).length
+          })))}
         ${renderExtraKpi("Rogue / multi-MAC ports", data.rogue_ports || [],
           ["device_fqdn", "device_port", "entry_vlan", "mac_count", "description"],
           (data.rogue_ports || []).map(row => ({label: `${row.device_fqdn} / ${row.device_port} / VLAN ${row.entry_vlan ?? "-"}`, value: row.mac_count})))}
@@ -3395,8 +3410,17 @@
     function compareKpiCells(left, right, key, direction) {
       const missing = value => !value.trim() || value === "no data";
       if (missing(left) || missing(right)) return Number(missing(left)) - Number(missing(right));
-      const numeric = ["vlan_id", "max_hosts", "ep_with_ip", "ep_no_ip", "available", "util_pct", "speed", "arp_ip_cnt", "mac_count", "port_in_use", "port_available", "total_ports", "used_pct"];
-      const order = numeric.includes(key)
+      if (key === "speed") {
+        const mbps = value => {
+          const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*([kmg]?)(?:b(?:it)?(?:\/s|ps)?)?$/i);
+          return match ? Number(match[1]) * ({"": 1, k: 0.001, m: 1, g: 1000}[match[2].toLowerCase()]) : null;
+        };
+        const a = mbps(left), b = mbps(right);
+        if (a === null || b === null) return Number(a === null) - Number(b === null);
+        return (a - b) * (direction === "descending" ? -1 : 1);
+      }
+      const numeric = ["vlan_id", "max_hosts", "ep_with_ip", "ep_no_ip", "available", "util_pct", "arp_ip_cnt", "mac_count", "port_in_use", "port_available", "total_ports", "used_pct", "transitions"];
+      const order = (numeric.includes(key) || /^(errors|crc_fcs|giants|dropped)_(rx|tx)$/.test(key))
         ? parseFloat(left) - parseFloat(right)
         : siteSorter.compare(left, right);
       return order * (direction === "descending" ? -1 : 1);
